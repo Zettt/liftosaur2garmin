@@ -1,3 +1,5 @@
+
+
 # liftosaur2garmin
 
 Sync Liftosaur workouts to Garmin Connect by converting Liftosaur history records into strength-training FIT files and uploading them to Garmin.
@@ -111,7 +113,7 @@ You can also use the dashboard for the same local flow:
 liftosaur2garmin serve
 ```
 
-Then open the local setup page and use `Connect Garmin`.
+Then open `http://localhost:8000` in your browser and use the setup page to `Connect Garmin`.
 
 Hosted deployments use local bootstrap too. Connect Garmin locally first, then upload the exported token file in the hosted setup page.
 
