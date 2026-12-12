@@ -10,7 +10,7 @@ import os
 import secrets
 import time
 from pathlib import Path
-from typing import Any
+from typing import Any, Callable
 
 import requests
 
@@ -180,6 +180,8 @@ class GarminAuthSession:
         self._mfa_url: str | None = None
         self._mfa_params: dict[str, str] | None = None
         self._mfa_headers: dict[str, str] | None = None
+        # Called after a successful token refresh so rotated tokens can be persisted.
+        self.on_tokens_refreshed: Callable[[], None] | None = None
 
     @property
     def is_authenticated(self) -> bool:
@@ -536,6 +538,12 @@ class GarminAuthSession:
         self.di_token = data.get("access_token")
         self.di_refresh_token = data.get("refresh_token", self.di_refresh_token)
         self.di_client_id = self._extract_client_id_from_jwt(self.di_token) or self.di_client_id
+        # Garmin rotates the refresh token; persist it or the next run fails with invalid_grant.
+        if self.on_tokens_refreshed:
+            try:
+                self.on_tokens_refreshed()
+            except Exception as exc:
+                logger.warning("Could not persist refreshed Garmin tokens: %s", exc)
 
     def _load_profile(self) -> None:
         for path in ("/userprofile-service/socialProfile", "/userprofile-service/userprofile/user-settings"):
@@ -764,7 +772,11 @@ def save_token_payload(payload: dict[str, Any], *, token_dir: str = "~/.garminco
             raise GarminConnectConnectionError(f"Failed to save Garmin tokens to DB: {exc}") from exc
     target = _token_path(token_dir)
     target.parent.mkdir(parents=True, exist_ok=True)
-    target.write_text(json.dumps(payload, indent=2))
+    tmp = target.with_name(target.name + ".tmp")
+    fd = os.open(tmp, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600)
+    with os.fdopen(fd, "w") as fh:
+        fh.write(json.dumps(payload, indent=2))
+    os.replace(tmp, target)
     return target
 
 
@@ -790,8 +802,14 @@ def get_client(
     token_dir: str = "~/.garminconnect",
 ) -> GarminClient:
     auth = GarminAuthSession()
+    saved_email = email or ""
+    auth.on_tokens_refreshed = lambda: save_token_payload(
+        auth.token_payload(saved_email), token_dir=token_dir
+    )
     try:
-        auth.load_payload(load_token_payload(token_dir))
+        payload = load_token_payload(token_dir)
+        saved_email = saved_email or payload.get("email") or ""
+        auth.load_payload(payload)
     except FileNotFoundError:
         if not email or not password:
             raise GarminConnectAuthenticationError("No Garmin tokens found. Connect Garmin first.")

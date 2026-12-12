@@ -99,3 +99,34 @@ class TestGenerateDescription:
         workout = {"title": "Empty", "exercises": []}
         desc = generate_description(workout)
         assert "Empty" in desc
+
+
+class TestRefreshPersistence:
+    def test_refreshed_tokens_are_saved(self, tmp_path, monkeypatch):
+        import json
+        from liftosaur2garmin import db, garmin
+
+        monkeypatch.setattr(db, "get_database_url", lambda: None)
+        auth = garmin.GarminAuthSession()
+        auth.di_token = "old"
+        auth.di_refresh_token = "old-refresh"
+        auth.di_client_id = "client"
+        auth.on_tokens_refreshed = lambda: garmin.save_token_payload(
+            auth.token_payload("me@example.com"), token_dir=str(tmp_path)
+        )
+
+        class Resp:
+            ok = True
+            status_code = 200
+            text = ""
+
+            def json(self):
+                return {"access_token": "new", "refresh_token": "new-refresh"}
+
+        monkeypatch.setattr(garmin.requests, "post", lambda *a, **k: Resp())
+        auth._refresh_di_token()
+
+        saved = json.loads((tmp_path / "garmin_tokens.json").read_text())
+        assert saved["auth"]["di_refresh_token"] == "new-refresh"
+        assert saved["email"] == "me@example.com"
+        assert oct((tmp_path / "garmin_tokens.json").stat().st_mode & 0o777) == "0o600"
