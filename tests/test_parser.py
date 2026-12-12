@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from liftosaur2garmin.parser import _parse_header
+from liftosaur2garmin.parser import _parse_header, parse_history_record
 
 
 HEADER_SUFFIX = " / exercises: {"
@@ -35,3 +35,28 @@ class TestParseHeader:
         assert "week" not in result
         assert result["day"] == 5
         assert result["duration_seconds"] == 900
+
+
+class TestParseHistoryRecord:
+    NEXTSET_TEXT = (
+        "// NextSet session session-15\n"
+        '2026-10-18 07:38:54 +00:00 / program: "Machine Full Body AB" / dayName: "Full Body A" / week: 1 / dayInWeek: 1 / duration: 2s / exercises: {\n'
+        "  Seated Row, Leverage Machine / 3x8 55kg / warmup: 1x10 35kg / target: 3x8 55kg 120s\n"
+        "  Dead Bug / 1x1 0kg 60s, 1x1 0kg 36s / target: 2x1 0kg 35s+|60s\n"
+        "}"
+    )
+
+    def test_leading_comment_line_is_skipped(self):
+        result = parse_history_record({"id": 1, "text": self.NEXTSET_TEXT})
+        assert result["title"] == "Machine Full Body AB: Full Body A"
+        assert result["start_time"] == "2026-10-18T07:38:54Z"
+        assert [exercise["title"] for exercise in result["exercises"]] == ["Seated Row, Leverage Machine", "Dead Bug"]
+
+    def test_implausibly_short_duration_is_estimated(self):
+        result = parse_history_record({"id": 1, "text": self.NEXTSET_TEXT})
+        assert result["duration_seconds"] >= 10 * 60
+
+    def test_real_duration_is_kept(self):
+        text = self.NEXTSET_TEXT.replace("duration: 2s", "duration: 2512s")
+        result = parse_history_record({"id": 1, "text": text})
+        assert result["duration_seconds"] == 2512
