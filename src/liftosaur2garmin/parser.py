@@ -27,6 +27,9 @@ _SET_RE = re.compile(
 _EXERCISE_SECTION_RE = re.compile(r" / (?=(?:warmup|target): )")
 
 _LB_TO_KG = 0.45359237
+# Some loggers (e.g. NextSet) write placeholder durations like "2s"; treat
+# anything shorter than this as unknown and estimate from the sets instead.
+_MIN_PLAUSIBLE_DURATION_SECONDS = 60
 
 
 def parse_history_record(record: dict) -> dict:
@@ -36,6 +39,9 @@ def parse_history_record(record: dict) -> dict:
         raise ValueError("History record is missing text")
 
     lines = [line.rstrip() for line in text.splitlines() if line.strip()]
+    # Skip leading comment lines such as "// NextSet session session-6".
+    while lines and lines[0].lstrip().startswith("//"):
+        lines.pop(0)
     if len(lines) < 2 or not lines[-1].strip() == "}":
         raise ValueError("History record does not contain a valid exercises block")
 
@@ -45,7 +51,9 @@ def parse_history_record(record: dict) -> dict:
     metadata = _parse_header(header)
     exercises = [_parse_exercise_line(line, index) for index, line in enumerate(body_lines) if not line.startswith("//")]
     start_time = _parse_datetime(metadata["date"])
-    duration_seconds = metadata.get("duration_seconds") or _estimate_duration_seconds(exercises)
+    duration_seconds = metadata.get("duration_seconds") or 0
+    if duration_seconds < _MIN_PLAUSIBLE_DURATION_SECONDS:
+        duration_seconds = _estimate_duration_seconds(exercises)
     end_time = start_time + timedelta(seconds=duration_seconds)
 
     title = _build_title(metadata)
